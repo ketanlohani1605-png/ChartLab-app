@@ -18,7 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, kind: mac-m1, put: true }
+          - { os: ubuntu-latest, kind: mac-m1, put: true }
+          - { os: macos-15, kind: mac-m1 }
           - { os: macos-26, kind: mac-m1 }
           - { os: windows-latest, kind: windows, put: true }
     name: ${{ matrix.os }}
@@ -88,6 +89,8 @@ jobs:
           open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_PICTURES="$PWD/shots/in" --stdout "$PWD/shots/real.txt" --stderr "$PWD/shots/err.txt" --args --selftest & T=$!
           for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 2; screencapture -x "shots/self$i.png" || true; done
           wait $T; cat shots/real.txt; grep -q "SELFTEST OK" shots/real.txt; echo "with real windows, opened as a person does it: OK"
+          open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env QT_SCALE_FACTOR=2 --env CHARTLAB_PICTURES="$PWD/two" --stdout "$PWD/shots/two.txt" --args --selftest || true
+          grep speed shots/two.txt || true
           open -n app/ChartLab.app
           sleep 25; screencapture -x shots/start.png || true
           pgrep -fl MacOS/ChartLab
@@ -126,7 +129,7 @@ jobs:
           "it stays open"; Stop-Process $p
           Get-Content "$HOME/ChartLab/chartlab.log" -Tail 15 -ErrorAction SilentlyContinue
       - name: Keep the pictures for a moment
-        if: always()
+        if: always() && runner.os != 'Linux'
         run: |
           cd shots && git init -q -b s && git add -A
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Pictures of the test" || exit 0
