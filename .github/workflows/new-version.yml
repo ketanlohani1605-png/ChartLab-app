@@ -1,0 +1,134 @@
+# A new version of ChartLab: the last released apps and the draft release's .patch file give the new apps. Each one is then
+# started on a real computer of its kind (a Mac with Apple silicon, Windows) before it is laid into the draft release.
+name: New version
+on:
+  push:
+    paths: [".github/workflows/new-version.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  OLD: v0.39.37
+  NEW: v0.40.0
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, kind: mac-m1 }
+          - { os: windows-latest, kind: windows }
+    name: ${{ matrix.kind }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: The released app and what is new
+        run: |
+          gh release download "$OLD" -D old -p "*-${{ matrix.kind }}.zip"
+          gh release download "$NEW" -p "*.patch"
+          ls -l old *.patch
+      - name: Put the new app together
+        run: |
+          cat > apply.py <<'PY'
+          import glob, hashlib, json, lzma, os, stat, zipfile
+
+
+          def read(path):
+              with zipfile.ZipFile(path) as z:
+                  return {i.filename.replace("\\", "/"): (i.external_attr >> 16, z.read(i)) for i in z.infolist() if not i.filename.endswith(("/", "\\"))}
+
+
+          def sha(b):
+              return hashlib.sha256(b).hexdigest()
+
+
+          def apply(patch, old_zip, out_dir):
+              raw = lzma.decompress(open(patch, "rb").read())
+              n = int.from_bytes(raw[:8], "big")
+              apps, blob = json.loads(raw[8:8 + n]), raw[8 + n:]
+              h = hashlib.sha256(open(old_zip, "rb").read()).hexdigest()
+              app = next((a for a in apps if a["old_sha"] == h), None)
+              if app is None:
+                  raise SystemExit(f"{old_zip} is not the app this patch was made for")
+              old = read(old_zip)
+              os.makedirs(out_dir, exist_ok=True)
+              out = os.path.join(out_dir, app["new"])
+              with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+                  for name, mode, want, ops in app["files"]:
+                      was = old.get(name, (0, b""))[1]
+                      data = was if ops is None else b"".join(was[p:p + ln] if k == "c" else blob[p:p + ln] for k, p, ln in ops)
+                      if sha(data) != want:
+                          raise SystemExit(f"{name}: not what it should be")
+                      i = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+                      i.compress_type, i.create_system, i.external_attr = zipfile.ZIP_DEFLATED, 3 if app["unix"] else 0, mode << 16
+                      z.writestr(i, data)
+              links = sum(1 for _n, mode, *_ in app["files"] if stat.S_ISLNK(mode))
+              print(f"{app['new']}: {len(app['files'])} files ({links} links), every one checked, {os.path.getsize(out) / 1e6:.1f} MB")
+              return out
+
+
+          apply(glob.glob("*.patch")[0], glob.glob("old/*.zip")[0], "out")
+          PY
+          "$(command -v python || command -v python3)" apply.py
+      - name: Start it (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers; uname -m; mkdir -p shots
+          ditto -x -k out/ChartLab-*.zip app
+          codesign --verify --deep --strict --verbose=1 app/ChartLab.app
+          A=app/ChartLab.app/Contents/MacOS/ChartLab
+          test "v$("$A" --version)" = "$NEW"; echo "it is $NEW"
+          "$A" --selftest
+          QT_QPA_PLATFORM=cocoa "$A" --selftest & T=$!
+          for i in 1 2 3 4 5 6 7 8; do sleep 1; screencapture -x "shots/self$i.png" || true; done
+          wait $T; echo "with real windows: OK"
+          open -n app/ChartLab.app
+          sleep 25; screencapture -x shots/start.png || true
+          pgrep -fl MacOS/ChartLab
+          osascript -e 'quit app "ChartLab"' || true
+          sleep 4; pkill -f MacOS/ChartLab || true
+          tail -n 15 ~/ChartLab/chartlab.log || true
+          ! ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i chartlab
+      - name: Start it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Expand-Archive (Get-ChildItem out/ChartLab-*.zip) app
+          $exe = "$PWD/app/ChartLab/ChartLab.exe"
+          function Shot($to) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $r = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+            [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Left, $r.Top, 0, 0, $b.Size)
+            $b.Save("$PWD/shots/$to.png")
+          }
+          $p = Start-Process $exe "--version" -PassThru -Wait -RedirectStandardOutput v.txt
+          "version: $(Get-Content v.txt) (exit $($p.ExitCode))"
+          $p = Start-Process $exe "--selftest" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "self-test: exit $($p.ExitCode)" }
+          "without a screen: OK"
+          $env:QT_QPA_PLATFORM = "windows"
+          $p = Start-Process $exe "--selftest" -PassThru; $null = $p.Handle
+          1..8 | ForEach-Object { Start-Sleep 1; Shot "self$_" }
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "self-test with real windows: exit $($p.ExitCode)" }
+          "with real windows: OK"
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 25; Shot "start"
+          if ($p.HasExited) { throw "it did not stay open: exit $($p.ExitCode)" }
+          "it stays open"; Stop-Process $p
+          Get-Content "$HOME/ChartLab/chartlab.log" -Tail 15 -ErrorAction SilentlyContinue
+      - name: Keep the pictures for a moment
+        if: always()
+        run: |
+          cd shots && git init -q -b s && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Pictures of the test" || exit 0
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" "HEAD:refs/heads/shots-${{ matrix.kind }}"
+      - name: Lay it into the draft release
+        run: gh release upload "$NEW" out/ChartLab-*.zip --clobber
