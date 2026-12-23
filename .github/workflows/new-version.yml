@@ -6,8 +6,8 @@ on:
 permissions:
   contents: write
 env:
-  OLD: v0.39.37
-  NEW: v0.40.0
+  OLD: v0.40.0
+  NEW: v0.40.1
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 jobs:
@@ -86,7 +86,9 @@ jobs:
           open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_PICTURES="$PWD/shots/in" --stdout "$PWD/shots/real.txt" --stderr "$PWD/shots/err.txt" --args --selftest & T=$!
           for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 2; screencapture -x "shots/self$i.png" || true; done
           wait $T; cat shots/real.txt; grep -q "SELFTEST OK" shots/real.txt; echo "with real windows, opened as a person does it: OK"
-          open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env QT_SCALE_FACTOR=2 --env CHARTLAB_PICTURES="$PWD/two" --stdout "$PWD/shots/two.txt" --args --selftest || true
+          open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env QT_SCALE_FACTOR=2 --env CHARTLAB_PICTURES="$PWD/two" --stdout "$PWD/shots/two.txt" --args --selftest & T=$!
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 3; screencapture -x "shots/two$i.png" || true; done
+          wait $T || true
           grep speed shots/two.txt || true
           open -n app/ChartLab.app
           sleep 25; screencapture -x shots/start.png || true
