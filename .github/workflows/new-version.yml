@@ -18,9 +18,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, kind: mac-m1 }
-          - { os: windows-latest, kind: windows }
-    name: ${{ matrix.kind }}
+          - { os: macos-15, kind: mac-m1, put: true }
+          - { os: macos-26, kind: mac-m1 }
+          - { os: windows-latest, kind: windows, put: true }
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -83,10 +84,10 @@ jobs:
           codesign --verify --deep --strict --verbose=1 app/ChartLab.app
           A=app/ChartLab.app/Contents/MacOS/ChartLab
           test "v$("$A" --version)" = "$NEW"; echo "it is $NEW"
-          "$A" --selftest
-          QT_QPA_PLATFORM=cocoa "$A" --selftest & T=$!
-          for i in 1 2 3 4 5 6 7 8; do sleep 1; screencapture -x "shots/self$i.png" || true; done
-          wait $T; echo "with real windows: OK"
+          "$A" --selftest | tee shots/plain.txt
+          QT_QPA_PLATFORM=cocoa CHARTLAB_PICTURES="$PWD/shots/in" "$A" --selftest > shots/real.txt & T=$!
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 2; screencapture -x "shots/self$i.png" || true; done
+          wait $T; cat shots/real.txt; echo "with real windows: OK"
           open -n app/ChartLab.app
           sleep 25; screencapture -x shots/start.png || true
           pgrep -fl MacOS/ChartLab
@@ -113,10 +114,10 @@ jobs:
           $p = Start-Process $exe "--selftest" -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "self-test: exit $($p.ExitCode)" }
           "without a screen: OK"
-          $env:QT_QPA_PLATFORM = "windows"
-          $p = Start-Process $exe "--selftest" -PassThru; $null = $p.Handle
-          1..8 | ForEach-Object { Start-Sleep 1; Shot "self$_" }
-          $p.WaitForExit()
+          $env:QT_QPA_PLATFORM = "windows"; $env:CHARTLAB_PICTURES = "$PWD/shots/in"
+          $p = Start-Process $exe "--selftest" -PassThru -RedirectStandardOutput shots/real.txt; $null = $p.Handle
+          1..14 | ForEach-Object { Start-Sleep 2; Shot "self$_" }
+          $p.WaitForExit(); Get-Content shots/real.txt
           if ($p.ExitCode -ne 0) { throw "self-test with real windows: exit $($p.ExitCode)" }
           "with real windows: OK"
           $p = Start-Process $exe -PassThru
@@ -129,6 +130,7 @@ jobs:
         run: |
           cd shots && git init -q -b s && git add -A
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Pictures of the test" || exit 0
-          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" "HEAD:refs/heads/shots-${{ matrix.kind }}"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" "HEAD:refs/heads/shots-${{ matrix.os }}"
       - name: Lay it into the draft release
+        if: matrix.put
         run: gh release upload "$NEW" out/ChartLab-*.zip --clobber
