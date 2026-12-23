@@ -85,9 +85,9 @@ jobs:
           A=app/ChartLab.app/Contents/MacOS/ChartLab
           test "v$("$A" --version)" = "$NEW"; echo "it is $NEW"
           "$A" --selftest | tee shots/plain.txt
-          QT_QPA_PLATFORM=cocoa CHARTLAB_PICTURES="$PWD/shots/in" "$A" --selftest > shots/real.txt & T=$!
+          open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_PICTURES="$PWD/shots/in" --stdout "$PWD/shots/real.txt" --stderr "$PWD/shots/err.txt" --args --selftest & T=$!
           for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 2; screencapture -x "shots/self$i.png" || true; done
-          wait $T; cat shots/real.txt; echo "with real windows: OK"
+          wait $T; cat shots/real.txt; grep -q "SELFTEST OK" shots/real.txt; echo "with real windows, opened as a person does it: OK"
           open -n app/ChartLab.app
           sleep 25; screencapture -x shots/start.png || true
           pgrep -fl MacOS/ChartLab
