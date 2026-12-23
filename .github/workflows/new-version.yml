@@ -2,8 +2,6 @@
 # started on a real computer of its kind (a Mac with Apple silicon, Windows) before it is laid into the draft release.
 name: New version
 on:
-  push:
-    paths: [".github/workflows/new-version.yml"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -20,7 +18,6 @@ jobs:
         include:
           - { os: ubuntu-latest, kind: mac-m1, put: true }
           - { os: macos-15, kind: mac-m1 }
-          - { os: macos-26, kind: mac-m1 }
           - { os: windows-latest, kind: windows, put: true }
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
