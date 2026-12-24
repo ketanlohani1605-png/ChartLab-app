@@ -1,0 +1,120 @@
+# How a window with its bar reaching under the Mac's title bar comes up again: a small window of its own, nothing of the app.
+name: Window test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Try it
+        run: |
+          sw_vers
+          python3 -m venv v && . v/bin/activate && pip -q install PySide6-Essentials==6.12.1 2>&1 | tail -n 2
+          cat > winexp.py <<'PY'
+          import faulthandler, os, subprocess, sys, tempfile, time
+          from PySide6 import QtCore, QtWidgets
+          Qt = QtCore.Qt
+
+
+          def wait(ms):
+              t = QtCore.QElapsedTimer(); t.start()
+              while t.elapsed() < ms:
+                  QtWidgets.QApplication.processEvents()
+
+
+          BAR = int(os.environ.get("BAR", "28"))
+
+
+          def one(how, ini, first, end):
+              faulthandler.enable()
+              app = QtWidgets.QApplication([])
+              if how == "bar":                                         # how high a title bar is here
+                  w = QtWidgets.QMainWindow(); w.setGeometry(200, 200, 300, 200); w.show(); wait(500)
+                  print(w.frameGeometry().height() - w.geometry().height(), flush=True); os._exit(0)
+              st = QtCore.QSettings(ini, QtCore.QSettings.Format.IniFormat)
+              w = QtWidgets.QMainWindow()
+              a = QtWidgets.QToolBar(); a.setMovable(False); a.addWidget(QtWidgets.QLabel("one")); a.setFixedHeight(34); w.addToolBar(a); w.addToolBarBreak()
+              b = QtWidgets.QToolBar(); b.setMovable(False); b.addWidget(QtWidgets.QLabel("two")); b.setFixedHeight(38); w.addToolBar(b)
+              w.setCentralWidget(QtWidgets.QTextEdit())
+              F = Qt.WindowType
+              both = [getattr(F, "ExpandedClientAreaHint", None), getattr(F, "NoTitleBarBackgroundHint", None)]
+              both = [f for f in both if f is not None]
+              S = lambda: str(w.windowState()).split(".")[-1]
+
+              def flags():
+                  f = w.windowFlags()
+                  for x in both:
+                      f |= x
+                  w.setWindowFlags(f)
+              if how == "first":
+                  flags()
+              geo = st.value("geometry")
+              if geo:
+                  w.restoreGeometry(geo)
+                  print(f"   restored {w.geometry().getRect()} {S()} created={w.testAttribute(Qt.WidgetAttribute.WA_WState_Created)}", end=" ", flush=True)
+              if how == "old":
+                  for x in both:
+                      w.setWindowFlag(x, True)
+              if how == "one":
+                  flags()
+              if how == "calm":                                        # the state is set again after the flags
+                  s = w.windowState(); w.setWindowState(Qt.WindowState.WindowNoState); flags(); w.setWindowState(s)
+              for x in (w, a, b):
+                  x.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False)
+              if st.value("joined") == "1" and not w.isMaximized() and not w.isFullScreen():
+                  g = w.geometry(); w.setGeometry(g.x(), g.y() + BAR, g.width(), g.height() - BAR)
+              if not geo:
+                  if first == "fill":
+                      w.resize(1440, 860)
+                  else:
+                      w.setGeometry(120, 90, 700, 420)
+              w.show(); wait(1300)
+              print(f"-> shown {w.geometry().getRect()} {S()} safe {w.windowHandle().safeAreaMargins().top()} bar at {a.mapTo(w, QtCore.QPoint(0, 0)).y()}", end=" ", flush=True)
+              if end == "max":
+                  w.showMaximized(); wait(1300)
+              elif end == "full":
+                  w.showFullScreen(); wait(3500)
+              elif end == "normal":
+                  w.showNormal(); wait(3500)
+              if end:
+                  print(f"-> {end} {w.geometry().getRect()} {S()} normal {w.normalGeometry().getRect()}", end=" ", flush=True)
+              st.setValue("geometry", w.saveGeometry()); st.setValue("joined", "1"); w.close(); st.sync()
+              sys.stdout.flush(); os._exit(0)
+
+
+          if len(sys.argv) > 2:
+              one(*sys.argv[1:5])
+          os.environ["BAR"] = subprocess.run([sys.executable, __file__, "bar", "", "", ""], capture_output=True, text=True).stdout.strip() or "28"
+          print("a title bar is", os.environ["BAR"], "px; Qt", QtCore.qVersion(), flush=True)
+          for how in ("old", "one", "calm", "first"):
+              for name, first, ends in (("fills the screen", "fill", ["", "", "", ""]), ("a smaller window", "small", ["", "", ""]),
+                                        ("maximized", "small", ["max", "", "", "normal", ""]), ("full screen", "small", ["full", "", "normal", ""])):
+                  ini = os.path.join(tempfile.mkdtemp(), "t.ini")
+                  print(f"== {how}: {name}", flush=True)
+                  for k, end in enumerate(ends):
+                      t = time.time()
+                      r = subprocess.run([sys.executable, __file__, how, ini, first, end], capture_output=True, text=True, timeout=60)
+                      bad = [l for l in r.stderr.splitlines() if "Fatal" in l or "File " in l or "qt.qpa" in l][:6]
+                      print(f" {k + 1}: exit {r.returncode} {r.stdout.strip()} {' | '.join(bad)}", flush=True)
+          PY
+          python winexp.py
+          sleep 15; ls ~/Library/Logs/DiagnosticReports | head -n 40
+          f=$(ls ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -n 1); [ -z "$f" ] || python - "$f" <<'PY'
+          import json, sys
+          t = open(sys.argv[1]).read().split("\n", 1)[1]
+          d = json.loads(t)
+          print(d.get("exception"), d.get("termination"))
+          th = next((x for x in d["threads"] if x.get("triggered")), d["threads"][0])
+          im = d["usedImages"]
+          for fr in th["frames"][:70]:
+              i = im[fr["imageIndex"]] if fr.get("imageIndex", -1) >= 0 else {}
+              print(i.get("name"), fr.get("symbol"), fr.get("symbolLocation"))
+          PY
