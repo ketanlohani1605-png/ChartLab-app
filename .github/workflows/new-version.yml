@@ -93,13 +93,15 @@ jobs:
           for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 3; screencapture -x "shots/two$i.png" || true; done
           wait $T || true
           grep speed shots/two.txt || true
-          for i in 1 2 3; do open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_INI="$PWD/place.ini" --stdout "$PWD/shots/place$i.txt" --args --selftest; grep place: "shots/place$i.txt" || true; done
+          for i in $(seq 1 14); do open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_INI="$PWD/place.ini" --stdout "$PWD/shots/place$i.txt" --stderr "$PWD/shots/placeerr$i.txt" --args --selftest || true; echo "$i $(date +%H:%M:%S): $(grep place: "shots/place$i.txt" || echo NOTHING) $(grep SELFTEST "shots/place$i.txt" || echo "NOT TO THE END")"; done
           open -n app/ChartLab.app
           sleep 25; screencapture -x shots/start.png || true
           pgrep -fl MacOS/ChartLab
           osascript -e 'quit app "ChartLab"' || true
           sleep 4; pkill -f MacOS/ChartLab || true
           tail -n 25 ~/ChartLab/chartlab.log | tee shots/applog.txt || true
+          sleep 25; mkdir -p shots/crash; cp ~/Library/Logs/DiagnosticReports/*hartLab* shots/crash/ 2>/dev/null || true
+          cp ~/ChartLab/crash.log shots/crash/ 2>/dev/null || true
           ! ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i chartlab
       - name: Start it (Windows)
         if: runner.os == 'Windows'
