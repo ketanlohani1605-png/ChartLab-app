@@ -7,7 +7,7 @@ permissions:
   contents: write
 env:
   OLD: v0.40.0
-  NEW: v0.40.1
+  NEW: v0.41.0
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 jobs:
@@ -84,18 +84,22 @@ jobs:
           test "v$("$A" --version)" = "$NEW"; echo "it is $NEW"
           "$A" --selftest | tee shots/plain.txt
           open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_PICTURES="$PWD/shots/in" --stdout "$PWD/shots/real.txt" --stderr "$PWD/shots/err.txt" --args --selftest & T=$!
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sleep 2; screencapture -x "shots/self$i.png" || true; done
+          for i in $(seq 1 34); do sleep 2; screencapture -x "shots/self$i.png" || true; done
           wait $T; cat shots/real.txt; grep -q "SELFTEST OK" shots/real.txt; echo "with real windows, opened as a person does it: OK"
+          QT_QPA_PLATFORM=cocoa CHARTLAB_PICTURES="$PWD/sh" "$A" --selftest > shots/shell.txt 2>&1 & T=$!
+          for i in $(seq 1 30); do sleep 2; screencapture -x "shots/shell$i.png" || true; done
+          wait $T || true; echo "started from here, with the mouse:"; grep "^mac " shots/shell.txt || true
           open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env QT_SCALE_FACTOR=2 --env CHARTLAB_PICTURES="$PWD/two" --stdout "$PWD/shots/two.txt" --args --selftest & T=$!
           for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 3; screencapture -x "shots/two$i.png" || true; done
           wait $T || true
           grep speed shots/two.txt || true
+          for i in 1 2 3; do open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_INI="$PWD/place.ini" --stdout "$PWD/shots/place$i.txt" --args --selftest; grep place: "shots/place$i.txt" || true; done
           open -n app/ChartLab.app
           sleep 25; screencapture -x shots/start.png || true
           pgrep -fl MacOS/ChartLab
           osascript -e 'quit app "ChartLab"' || true
           sleep 4; pkill -f MacOS/ChartLab || true
-          tail -n 15 ~/ChartLab/chartlab.log || true
+          tail -n 25 ~/ChartLab/chartlab.log | tee shots/applog.txt || true
           ! ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i chartlab
       - name: Start it (Windows)
         if: runner.os == 'Windows'
