@@ -94,7 +94,39 @@ jobs:
           wait $T || true
           grep speed shots/two.txt || true
           fell() { ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i chartlab | tr '\n' ' ' || true; }
-          for i in $(seq 1 14); do open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_INI="$PWD/place.ini" --stdout "$PWD/shots/place$i.txt" --stderr "$PWD/shots/placeerr$i.txt" --args --selftest || true; echo "$i $(date +%H:%M:%S): $(grep place: "shots/place$i.txt" || echo NOTHING) $(grep SELFTEST "shots/place$i.txt" || echo "NOT TO THE END") $(fell)"; done
+          again() {
+            for i in $(seq 1 "$2"); do
+              open -W -n app/ChartLab.app --env QT_QPA_PLATFORM=cocoa --env CHARTLAB_INI="$PWD/$1.ini" --env CHARTLAB_LEAVE="$3" --stdout "$PWD/shots/$1$i.txt" --stderr "$PWD/shots/$1err$i.txt" --args --selftest || true
+              echo "$1 $i $(date +%H:%M:%S): $(grep place: "shots/$1$i.txt" || echo NOTHING) $(grep SELFTEST "shots/$1$i.txt" || echo "NOT TO THE END") $(fell)"
+              grep -q "SELFTEST OK" "shots/$1$i.txt" || { head -n 12 "shots/$1err$i.txt"; bad=1; return; }
+            done
+          }
+          bad=0
+          python3 -m venv v && v/bin/pip -q install PySide6-Essentials==6.12.1 2>&1 | tail -n 1
+          for how in showMaximized showFullScreen showNormal; do          # (as an earlier version left its window)
+            v/bin/python - "$how" "$PWD/was$how.ini" <<'PY'
+          import os, sys
+          from PySide6 import QtCore, QtWidgets
+          a = QtWidgets.QApplication([])
+          w = QtWidgets.QMainWindow()
+          w.setGeometry(90, 80, 800, 480)
+          w.show()
+          getattr(w, sys.argv[1])()
+          t = QtCore.QElapsedTimer()
+          t.start()
+          while t.elapsed() < 3500:
+              a.processEvents()
+          s = QtCore.QSettings(sys.argv[2], QtCore.QSettings.Format.IniFormat)
+          s.setValue("geometry", w.saveGeometry())
+          s.sync()
+          os._exit(0)
+          PY
+            again "was$how" 3 ""
+          done
+          again place 5 ""
+          again tomax 3 max
+          again tofull 3 full
+          test "$bad" = 0 || mkdir -p shots/crash
           for i in 1 2 3; do
             open -n app/ChartLab.app
             sleep 20; screencapture -x shots/start.png || true
@@ -106,7 +138,8 @@ jobs:
           done
           tail -n 25 ~/ChartLab/chartlab.log | tee shots/applog.txt || true
           sleep 20; echo "at the end: $(fell)"; mkdir -p shots/crash; cp ~/Library/Logs/DiagnosticReports/*hartLab* shots/crash/ 2>/dev/null || true
-          cp ~/ChartLab/crash.log shots/crash/ 2>/dev/null || true; cat shots/placeerr*.txt | tail -n 60
+          cp ~/ChartLab/crash.log shots/crash/ 2>/dev/null || true; cat shots/*err[0-9]*.txt | tail -n 60
+          test "$bad" = 0
           ! ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i chartlab
       - name: Start it (Windows)
         if: runner.os == 'Windows'
@@ -133,6 +166,16 @@ jobs:
           $p.WaitForExit(); Get-Content shots/real.txt
           if ($p.ExitCode -ne 0) { throw "self-test with real windows: exit $($p.ExitCode)" }
           "with real windows: OK"
+          $env:CHARTLAB_PICTURES = ""
+          foreach ($leave in "max", "full") {
+            $env:CHARTLAB_INI = "$PWD/$leave.ini"; $env:CHARTLAB_LEAVE = $leave
+            1..3 | ForEach-Object {
+              $p = Start-Process $exe "--selftest" -PassThru -RedirectStandardOutput "shots/$leave$_.txt"; $null = $p.Handle; $p.WaitForExit()
+              "left ${leave}, start ${_}: exit $($p.ExitCode) $((Select-String -Path "shots/$leave$_.txt" -Pattern 'place:|left:|SELFTEST').Line -join ' | ')"
+              if ($p.ExitCode -ne 0) { throw "left filling the screen, it does not come up again" }
+            }
+          }
+          Remove-Item Env:CHARTLAB_INI, Env:CHARTLAB_LEAVE
           $p = Start-Process $exe -PassThru
           Start-Sleep 25; Shot "start"
           if ($p.HasExited) { throw "it did not stay open: exit $($p.ExitCode)" }
